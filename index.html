@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>喵星人梳毛挑戰 - 音效版</title>
+    <style>
+        :root {
+            --bg-color: #fff9db;
+            --accent-color: #ff5252;
+            --cat-glow: #ffd43b;
+            --fur-color: #333333; 
+        }
+        body {
+            margin: 0; padding: 0;
+            background-color: var(--bg-color);
+            display: flex; justify-content: center; align-items: center;
+            height: 100vh; font-family: 'PingFang TC', 'Microsoft JhengHei', sans-serif;
+            overflow: hidden; touch-action: none;
+            cursor: none;
+        }
+
+        #game-stage {
+            position: relative;
+            width: 90vw; max-width: 420px; height: 85vh;
+            background: white; border-radius: 40px;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.08);
+            display: flex; flex-direction: column; align-items: center;
+            padding: 20px; overflow: hidden;
+        }
+
+        .ui-header { text-align: center; margin-top: 20px; z-index: 10; pointer-events: none;}
+        .score-box { font-size: 4rem; font-weight: 900; color: #333; line-height: 1; }
+        .best-score { font-size: 0.8rem; color: #bbb; margin-top: 10px; }
+
+        .cat-display {
+            position: relative;
+            flex: 1; width: 100%;
+            display: flex; justify-content: center; align-items: center;
+        }
+
+        .cat-img {
+            width: 85%; height: auto;
+            max-width: 300px;
+            transition: transform 0.1s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            user-select: none; -webkit-user-drag: none;
+        }
+
+        #custom-brush {
+            position: fixed;
+            width: 80px; height: auto;
+            pointer-events: none; z-index: 999;
+            transform: translate(-50%, -50%);
+            display: none;
+            filter: drop-shadow(2px 4px 6px rgba(0,0,0,0.1));
+        }
+
+        .warning-glow {
+            position: absolute; width: 280px; height: 280px;
+            border-radius: 50%;
+            background: radial-gradient(circle, rgba(255,82,82,0.4) 0%, rgba(255,255,255,0) 70%);
+            opacity: 0; transition: opacity 0.15s;
+            pointer-events: none;
+        }
+
+        .fur {
+            position: absolute; pointer-events: none;
+            background: var(--fur-color);
+            border-radius: 10px; z-index: 5;
+        }
+
+        #game-over {
+            position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(45, 52, 54, 0.95); color: white;
+            display: none; flex-direction: column;
+            justify-content: center; align-items: center;
+            border-radius: 40px; z-index: 1000;
+        }
+        
+        button {
+            padding: 15px 45px; font-size: 1.2rem; font-weight: bold;
+            border: none; border-radius: 50px;
+            background: var(--cat-glow); color: #856404;
+            cursor: pointer; margin-top: 30px;
+            box-shadow: 0 4px 0 #e3b000;
+        }
+
+        .hint { color: #999; font-size: 0.8rem; margin-bottom: 20px; text-align: center;}
+    </style>
+</head>
+<body>
+
+    <audio id="sound-purr" src="purr.mp3" preload="auto"></audio>
+    <audio id="sound-hiss" src="hiss.mp3" preload="auto"></audio>
+    <audio id="sound-brush" src="brush_swipe.mp3" preload="auto"></audio>
+
+    <img src="brush.png" id="custom-brush" alt="梳子">
+
+    <div id="game-stage">
+        <div class="ui-header">
+            <div class="score-box" id="score">0</div>
+            <div class="best-score">BEST: <span id="high-score">0</span></div>
+        </div>
+
+        <div class="cat-display" id="cat-area">
+            <div class="warning-glow" id="warning"></div>
+            <img src="normal_cat.png" alt="貓咪" class="cat-img" id="cat-main">
+        </div>
+
+        <div class="hint">來回梳毛，貓咪哈氣時請停手！</div>
+
+        <div id="game-over">
+            <h2 style="font-size: 2.5rem; margin: 0;">💢 喵！</h2>
+            <p>太粗魯了，貓咪不開心...</p>
+            <div style="font-size: 1.2rem; margin-top: 10px;">本次得分：<span id="final-score" style="font-size: 2rem; color: var(--cat-glow);">0</span></div>
+            <button onclick="resetGame()">再次挑戰</button>
+        </div>
+    </div>
+
+    <script>
+        const catImg = document.getElementById('cat-main');
+        const brush = document.getElementById('custom-brush');
+        const scoreEl = document.getElementById('score');
+        const highScoreEl = document.getElementById('high-score');
+        const warningEl = document.getElementById('warning');
+        const gameOverEl = document.getElementById('game-over');
+        const finalScoreEl = document.getElementById('final-score');
+
+        // 音效控制元件
+        const sfxPurr = document.getElementById('sound-purr');
+        const sfxHiss = document.getElementById('sound-hiss');
+        const sfxBrush = document.getElementById('sound-brush');
+
+        const IMG_NORMAL = "normal_cat.png"; 
+        const IMG_ANGRY = "angry_cat.png";
+        const GRACE_PERIOD = 350; 
+
+        let score = 0;
+        let highScore = localStorage.getItem('catHighScore') || 0;
+        let isAngry = false;
+        let isGameOver = false;
+        let angryStartTime = 0;
+        
+        let lastX = 0;
+        let currentDirection = null;
+        let directionSwitches = 0;
+
+        highScoreEl.innerText = highScore;
+
+        // 輔助函式：播放音效 (可重疊播放)
+        function playSFX(audio) {
+            audio.currentTime = 0;
+            audio.play().catch(e => console.log("等待使用者互動後播放音效"));
+        }
+
+        function isOnCatBody(x, y) {
+            const rect = catImg.getBoundingClientRect();
+            return (x > rect.left && x < rect.right && y > rect.top && y < rect.bottom);
+        }
+
+        function tick() {
+            if (isGameOver) return;
+            if (!isAngry) {
+                if (Math.random() < 0.08) goAngry();
+            } else {
+                if (Math.random() < 0.35) goNormal();
+            }
+            setTimeout(tick, Math.random() * 1200 + 800);
+        }
+
+        function goAngry() {
+            isAngry = true;
+            angryStartTime = Date.now();
+            catImg.src = IMG_ANGRY;
+            warningEl.style.opacity = "1";
+            // 播放哈氣聲
+            playSFX(sfxHiss);
+        }
+
+        function goNormal() {
+            isAngry = false;
+            catImg.src = IMG_NORMAL;
+            warningEl.style.opacity = "0";
+            catImg.style.transform = "translateX(0) scale(1)";
+        }
+
+        function handleMove(e) {
+            if (isGameOver) return;
+
+            const clientX = e.clientX || (e.touches && e.touches[0].clientX);
+            const clientY = e.clientY || (e.touches && e.touches[0].clientY);
+
+            brush.style.display = "block";
+            brush.style.left = clientX + "px";
+            brush.style.top = clientY + "px";
+
+            const dist = clientX - lastX;
+            const touchingCat = isOnCatBody(clientX, clientY);
+
+            if (Math.abs(dist) > 15) {
+                const newDirection = dist > 0 ? 'right' : 'left';
+
+                if (touchingCat) {
+                    // 只要在貓身上移動，就播放梳毛聲
+                    if (sfxBrush.paused) playSFX(sfxBrush);
+
+                    if (isAngry) {
+                        const timeElapsed = Date.now() - angryStartTime;
+                        if (timeElapsed > GRACE_PERIOD) {
+                            endGame();
+                            return;
+                        } else {
+                            catImg.style.transform = `translateX(${(Math.random()-0.5)*15}px) scale(1.05)`;
+                        }
+                    }
+                }
+
+                if (touchingCat && currentDirection !== null && newDirection !== currentDirection) {
+                    directionSwitches++;
+                    
+                    if (!isAngry && directionSwitches >= 2) {
+                        score++;
+                        scoreEl.innerText = score;
+                        directionSwitches = 0;
+                        createFur(clientX, clientY);
+                        
+                        // 播放呼嚕聲
+                        playSFX(sfxPurr);
+                        
+                        catImg.style.transform = `scale(1.03)`;
+                        setTimeout(() => { if(!isAngry) catImg.style.transform = "scale(1)"; }, 100);
+                    }
+                }
+
+                brush.style.transform = `translate(-50%, -50%) rotate(${dist > 0 ? 20 : -20}deg)`;
+                currentDirection = newDirection;
+                lastX = clientX;
+            }
+        }
+
+        function createFur(x, y) {
+            const f = document.createElement('div');
+            f.className = 'fur';
+            f.style.width = Math.random() * 20 + 10 + 'px';
+            f.style.height = '3px';
+            f.style.left = x + 'px';
+            f.style.top = y + 'px';
+            document.body.appendChild(f);
+            f.animate([
+                { transform: 'translate(0,0) rotate(0)', opacity: 1 },
+                { transform: `translate(${(Math.random()-0.5)*150}px, 180px) rotate(360deg)`, opacity: 0 }
+            ], { duration: 1000 }).onfinish = () => f.remove();
+        }
+
+        function endGame() {
+            isGameOver = true;
+            gameOverEl.style.display = "flex";
+            finalScoreEl.innerText = score;
+            brush.style.display = "none";
+            sfxBrush.pause();
+            if (score > highScore) {
+                highScore = score;
+                localStorage.setItem('catHighScore', highScore);
+                highScoreEl.innerText = highScore;
+            }
+        }
+
+        function resetGame() {
+            score = 0;
+            scoreEl.innerText = "0";
+            isGameOver = false;
+            isAngry = false;
+            directionSwitches = 0;
+            gameOverEl.style.display = "none";
+            goNormal();
+            tick();
+        }
+
+        function resetSwipe() {
+            currentDirection = null;
+            directionSwitches = 0;
+            if(!isGameOver && !isAngry) {
+                brush.style.transform = `translate(-50%, -50%) rotate(0deg)`;
+                catImg.style.transform = "scale(1)";
+            }
+        }
+
+        window.addEventListener('mousemove', handleMove);
+        window.addEventListener('touchmove', handleMove, {passive: false});
+        window.addEventListener('mouseup', resetSwipe);
+        window.addEventListener('touchend', resetSwipe);
+        window.oncontextmenu = function(e) { e.preventDefault(); return false; };
+
+        // 啟動遊戲
+        tick();
+    </script>
+</body>
+</html>
